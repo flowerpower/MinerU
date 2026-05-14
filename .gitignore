@@ -2,6 +2,7 @@
 *.tar.gz
 *.zip
 venv*/
+.venv/
 envs/
 slurm_logs/
 
@@ -21,6 +22,9 @@ debug/
 build/
 dist/
 *.egg
+.pytest_cache/
+.coverage
+htmlcov/
 
 # vscode history
 .history
