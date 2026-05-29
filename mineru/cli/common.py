@@ -334,6 +334,7 @@ def _process_pipeline(
         f_dump_orig_pdf,
         f_dump_content_list,
         f_make_md_mode,
+        client_side_output_generation=False,
 ):
     """处理pipeline后端逻辑"""
     from mineru.backend.pipeline.pipeline_analyze import doc_analyze_streaming as pipeline_doc_analyze_streaming
@@ -384,6 +385,7 @@ def _process_pipeline(
             parse_method=parse_method,
             formula_enable=p_formula_enable,
             table_enable=p_table_enable,
+            client_side_output_generation=client_side_output_generation,
         )
 
         for future in output_futures:
@@ -671,6 +673,7 @@ def do_parse(
         details_vlm_timeout=120,
         details_vlm_max_concurrency=1,
         details_vlm_language="auto",
+        client_side_output_generation=False,
         **kwargs,
 ):
     details_vlm_config = build_details_vlm_config(
@@ -711,7 +714,8 @@ def do_parse(
             output_dir, pdf_file_names, pdf_bytes_list, p_lang_list,
             parse_method, formula_enable, table_enable,
             f_draw_layout_bbox, f_draw_span_bbox, f_dump_md, f_dump_middle_json,
-            f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode
+            f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode,
+            client_side_output_generation=client_side_output_generation,
         )
     else:
         if backend.startswith("vlm-"):
@@ -731,7 +735,8 @@ def do_parse(
                 f_draw_layout_bbox, f_draw_span_bbox, f_dump_md, f_dump_middle_json,
                 f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode,
                 server_url, details_vlm_config=details_vlm_config,
-                image_analysis=image_analysis, **kwargs,
+                image_analysis=image_analysis,
+                client_side_output_generation=client_side_output_generation, **kwargs,
             )
         elif backend.startswith("hybrid-"):
             ensure_backend_dependencies(backend)
@@ -752,7 +757,8 @@ def do_parse(
                 f_draw_layout_bbox, f_draw_span_bbox, f_dump_md, f_dump_middle_json,
                 f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode,
                 server_url, details_vlm_config=details_vlm_config,
-                image_analysis=image_analysis, **kwargs,
+                image_analysis=image_analysis,
+                client_side_output_generation=client_side_output_generation, **kwargs,
             )
 
 
@@ -784,6 +790,7 @@ async def aio_do_parse(
         details_vlm_timeout=120,
         details_vlm_max_concurrency=1,
         details_vlm_language="auto",
+        client_side_output_generation=False,
         **kwargs,
 ):
     details_vlm_config = build_details_vlm_config(
@@ -797,7 +804,9 @@ async def aio_do_parse(
     )
     validate_details_vlm_config(details_vlm_config)
 
-    need_remove_index = _process_office_doc(
+    # Office 解析是同步且可能耗时的操作，异步入口需要放到线程中避免阻塞事件循环。
+    need_remove_index = await asyncio.to_thread(
+        _process_office_doc,
         output_dir,
         pdf_file_names=pdf_file_names,
         pdf_bytes_list=pdf_bytes_list,
@@ -825,7 +834,8 @@ async def aio_do_parse(
             output_dir, pdf_file_names, pdf_bytes_list, p_lang_list,
             parse_method, formula_enable, table_enable,
             f_draw_layout_bbox, f_draw_span_bbox, f_dump_md, f_dump_middle_json,
-            f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode
+            f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode,
+            client_side_output_generation=client_side_output_generation,
         )
     else:
         if backend.startswith("vlm-"):
@@ -845,7 +855,8 @@ async def aio_do_parse(
                 f_draw_layout_bbox, f_draw_span_bbox, f_dump_md, f_dump_middle_json,
                 f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode,
                 server_url, details_vlm_config=details_vlm_config,
-                image_analysis=image_analysis, **kwargs,
+                image_analysis=image_analysis,
+                client_side_output_generation=client_side_output_generation, **kwargs,
             )
         elif backend.startswith("hybrid-"):
             ensure_backend_dependencies(backend)
@@ -865,7 +876,8 @@ async def aio_do_parse(
                 f_draw_layout_bbox, f_draw_span_bbox, f_dump_md, f_dump_middle_json,
                 f_dump_model_output, f_dump_orig_pdf, f_dump_content_list, f_make_md_mode,
                 server_url, details_vlm_config=details_vlm_config,
-                image_analysis=image_analysis, **kwargs,
+                image_analysis=image_analysis,
+                client_side_output_generation=client_side_output_generation, **kwargs,
             )
 
 
