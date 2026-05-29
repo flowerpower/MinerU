@@ -1,4 +1,5 @@
 # Copyright (c) Opendatalab. All rights reserved.
+import asyncio
 import importlib
 import importlib.util
 import json
@@ -313,6 +314,10 @@ def _process_output(
     logger.debug(f"local output dir is {local_md_dir}")
 
 
+async def _async_process_output(*args, **kwargs):
+    return await asyncio.to_thread(_process_output, *args, **kwargs)
+
+
 def _process_pipeline(
         output_dir,
         pdf_file_names,
@@ -420,7 +425,7 @@ async def _async_process_vlm(
 
         pdf_info = middle_json["pdf_info"]
 
-        _process_output(
+        await _async_process_output(
             pdf_info, pdf_bytes, pdf_file_name, local_md_dir, local_image_dir,
             md_writer, f_draw_layout_bbox, f_draw_span_bbox, f_dump_orig_pdf,
             f_dump_md, f_dump_content_list, f_dump_middle_json, f_dump_model_output,
@@ -579,7 +584,7 @@ async def _async_process_hybrid(
         # f_draw_span_bbox = not _vlm_ocr_enable
         f_draw_span_bbox = False
 
-        _process_output(
+        await _async_process_output(
             pdf_info, pdf_bytes, pdf_file_name, local_md_dir, local_image_dir,
             md_writer, f_draw_layout_bbox, f_draw_span_bbox, f_dump_orig_pdf,
             f_dump_md, f_dump_content_list, f_dump_middle_json, f_dump_model_output,
