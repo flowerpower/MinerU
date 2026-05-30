@@ -3,6 +3,7 @@ import base64
 import mimetypes
 import os
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any
@@ -139,44 +140,116 @@ def enrich_visual_details(
     if not targets:
         return 0
 
+    total_targets = len(targets)
+    logger.info(
+        "Details image analysis started for {}: {} visual detail(s), concurrency={}, model={}",
+        document_name or "document",
+        total_targets,
+        config.max_concurrency,
+        config.model,
+    )
+
     enriched_count = 0
+    completed_count = 0
     with ThreadPoolExecutor(max_workers=config.max_concurrency) as executor:
         future_to_target = {
-            executor.submit(_request_visual_description, target, config): target
-            for target in targets
+            executor.submit(
+                _request_visual_description_with_progress,
+                target,
+                config,
+                document_name or "document",
+                index,
+                total_targets,
+            ): (index, target)
+            for index, target in enumerate(targets, start=1)
         }
         for future in as_completed(future_to_target):
-            target = future_to_target[future]
+            index, target = future_to_target[future]
+            completed_count += 1
             try:
-                enriched_content = future.result()
+                enriched_content, elapsed, request_error = future.result()
             except Exception as exc:
                 logger.warning(
-                    "Details image analysis failed for {} page={} image={}: {}",
+                    "Details image analysis request {}/{} failed for {} page={} image={}: {}",
+                    index,
+                    total_targets,
                     document_name or "document",
                     target["page_idx"],
                     target["image_path"],
                     exc,
                 )
                 continue
-            if not enriched_content:
+            if request_error is not None:
                 logger.warning(
-                    "Details image analysis returned empty content for {} page={} image={}",
+                    "Details image analysis progress for {}: {}/{} complete, {} enriched; failed request #{} page={} image={} after {:.1f}s: {}",
                     document_name or "document",
+                    completed_count,
+                    total_targets,
+                    enriched_count,
+                    index,
                     target["page_idx"],
                     target["image_path"],
+                    elapsed,
+                    request_error,
+                )
+                continue
+            if not enriched_content:
+                logger.warning(
+                    "Details image analysis progress for {}: {}/{} complete, {} enriched; empty response from request #{} page={} image={} after {:.1f}s",
+                    document_name or "document",
+                    completed_count,
+                    total_targets,
+                    enriched_count,
+                    index,
+                    target["page_idx"],
+                    target["image_path"],
+                    elapsed,
                 )
                 continue
             target["span"]["content"] = enriched_content
             enriched_count += 1
+            logger.info(
+                "Details image analysis progress for {}: {}/{} complete, {} enriched; request #{} page={} image={} took {:.1f}s",
+                document_name or "document",
+                completed_count,
+                total_targets,
+                enriched_count,
+                index,
+                target["page_idx"],
+                target["image_path"],
+                elapsed,
+            )
 
-    if enriched_count:
-        logger.info(
-            "Details image analysis enriched {}/{} visual details for {}.",
-            enriched_count,
-            len(targets),
-            document_name or "document",
-        )
+    logger.info(
+        "Details image analysis finished for {}: {}/{} enriched.",
+        document_name or "document",
+        enriched_count,
+        total_targets,
+    )
     return enriched_count
+
+
+def _request_visual_description_with_progress(
+    target: dict[str, Any],
+    config: DetailsVlmConfig,
+    document_name: str,
+    index: int,
+    total_targets: int,
+) -> tuple[str, float, Exception | None]:
+    logger.info(
+        "Details image analysis request {}/{} started for {} page={} image={}",
+        index,
+        total_targets,
+        document_name,
+        target["page_idx"],
+        target["image_path"],
+    )
+    started_at = time.monotonic()
+    try:
+        content = _request_visual_description(target, config)
+        return content, time.monotonic() - started_at, None
+    except Exception as exc:
+        return "", time.monotonic() - started_at, exc
 
 
 def _iter_referenced_visual_detail_targets(pdf_info, local_image_dir):
