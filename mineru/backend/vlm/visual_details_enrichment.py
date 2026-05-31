@@ -206,7 +206,12 @@ def enrich_visual_details(
                     elapsed,
                 )
                 continue
-            target["span"]["content"] = enriched_content
+            target["span"]["content"] = _append_didactic_interpretation(
+                target["original_content"],
+                enriched_content,
+            )
+            target["span"]["details_source"] = "external_vlm"
+            target["span"]["details_model"] = config.model
             enriched_count += 1
             logger.info(
                 "Details image analysis progress for {}: {}/{} complete, {} enriched; request #{} page={} image={} took {:.1f}s",
@@ -435,7 +440,7 @@ def _request_visual_description(target: dict[str, Any], config: DetailsVlmConfig
         response = client.post(endpoint, headers=headers, json=payload)
         response.raise_for_status()
         data = response.json()
-    return _extract_chat_completion_content(data)
+    return _normalize_visual_details_content(_extract_chat_completion_content(data))
 
 
 def _build_visual_details_prompt(target: dict[str, Any], language: str) -> str:
@@ -450,17 +455,17 @@ def _build_visual_details_prompt(target: dict[str, Any], language: str) -> str:
     footnote = target.get("footnote", "").strip()
     preceding_context = target.get("preceding_context", "").strip()
     following_context = target.get("following_context", "").strip()
-    return f"""Analyze this referenced {visual_kind} from a document and write the body text for a Markdown <details> section.
+    return f"""Analyze this referenced {visual_kind} from a document and write only the didactic interpretation to append to an existing Markdown <details> section.
 
-Goal: create a concise but didactic description useful for retrieval-augmented generation.
+Goal: add concise, RAG-friendly teaching context without duplicating the visual data already extracted by MinerU.
 
 Instructions:
 - {language_instruction}
-- Do not include <details>, <summary>, HTML wrappers, or a title.
-- Explain what the visual shows and why it matters in the document context.
-- If it is a chart, describe axes, legend, categories, trends, comparisons, and the main takeaway.
-- If visible text, labels, values, or annotations are important, include them.
-- Prefer clear paragraphs and short bullet lists when helpful.
+- Do not include <details>, <summary>, HTML wrappers, or a top-level title.
+- Start exactly with a "### Didactic interpretation" heading.
+- Explain what the visual means, why it matters in the document context, and how a reader should reason about it.
+- Do not create a "### Visual data" section.
+- Do not repeat axes, labels, categories, values, legends, annotations, or raw data already present in the MinerU description unless a brief reference is needed to explain meaning.
 - Do not invent exact values that are not visible.
 - Use the caption and nearby context to explain relevance, but do not summarize unrelated surrounding text.
 
@@ -479,7 +484,51 @@ Nearby text before the visual, if present:
 Nearby text after the visual, if present:
 {following_context or "(none)"}
 
-Improved details body:"""
+Didactic interpretation to append:"""
+
+
+def _normalize_visual_details_content(content: str) -> str:
+    content = (content or "").strip()
+    if not content:
+        return ""
+
+    content = re.sub(
+        r"^#{1,6}\s+Visual data\b.*?(?=^#{1,6}\s+|\Z)",
+        "",
+        content,
+        flags=re.IGNORECASE | re.MULTILINE | re.DOTALL,
+    ).strip()
+    if not content:
+        return ""
+
+    has_didactic_heading = re.search(
+        r"^#{1,6}\s+Didactic interpretation\b",
+        content,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    if has_didactic_heading:
+        return content
+
+    content = re.sub(
+        r"^#{1,6}\s+(Interpretation|Meaning|Explanation)\b",
+        "### Didactic interpretation",
+        content,
+        count=1,
+        flags=re.IGNORECASE | re.MULTILINE,
+    )
+    if re.search(r"^#{1,6}\s+Didactic interpretation\b", content, flags=re.IGNORECASE | re.MULTILINE):
+        return content
+    return f"### Didactic interpretation\n{content}"
+
+
+def _append_didactic_interpretation(original_content: str, didactic_content: str) -> str:
+    original_content = (original_content or "").strip()
+    didactic_content = _normalize_visual_details_content(didactic_content)
+    if not didactic_content:
+        return original_content
+    if not original_content:
+        return didactic_content
+    return f"{original_content}\n\n{didactic_content}"
 
 
 def _extract_chat_completion_content(data: dict[str, Any]) -> str:

@@ -2,6 +2,7 @@ import os
 
 from mineru.backend.vlm import visual_details_enrichment as enrichment
 from mineru.backend.vlm.vlm_middle_json_mkcontent import union_make
+from mineru.cli import common
 from mineru.cli.api_client import build_parse_request_form_data
 from mineru.utils.enum_class import BlockType, ContentType, MakeMode
 
@@ -91,6 +92,7 @@ def test_enrichment_selects_only_referenced_visual_details(tmp_path, monkeypatch
     (tmp_path / "image.jpg").write_bytes(b"image")
     (tmp_path / "chart.jpg").write_bytes(b"chart")
     (tmp_path / "table.jpg").write_bytes(b"table")
+    (tmp_path / "empty.jpg").write_bytes(b"empty image")
     pdf_info = [
         {
             "page_idx": 0,
@@ -109,7 +111,7 @@ def test_enrichment_selects_only_referenced_visual_details(tmp_path, monkeypatch
 
     def fake_request(target, config):
         calls.append((target["span_type"], target["image_path"], config.model))
-        return f"enriched {target['image_path']}"
+        return f"### Didactic interpretation\nenriched {target['image_path']}"
 
     monkeypatch.setattr(enrichment, "_request_visual_description", fake_request)
     config = enrichment.build_details_vlm_config(
@@ -125,9 +127,16 @@ def test_enrichment_selects_only_referenced_visual_details(tmp_path, monkeypatch
         (ContentType.IMAGE, "image.jpg", "qwen"),
         (ContentType.CHART, "chart.jpg", "qwen"),
     ]
-    assert pdf_info[0]["para_blocks"][0]["blocks"][0]["lines"][0]["spans"][0]["content"] == "enriched image.jpg"
-    assert pdf_info[0]["para_blocks"][1]["blocks"][0]["lines"][0]["spans"][0]["content"] == "enriched chart.jpg"
+    assert pdf_info[0]["para_blocks"][0]["blocks"][0]["lines"][0]["spans"][0]["content"] == (
+        "old image\n\n### Didactic interpretation\nenriched image.jpg"
+    )
+    assert pdf_info[0]["para_blocks"][1]["blocks"][0]["lines"][0]["spans"][0]["content"] == (
+        "old chart\n\n### Didactic interpretation\nenriched chart.jpg"
+    )
     assert pdf_info[0]["para_blocks"][2]["blocks"][0]["lines"][0]["spans"][0]["content"] == "old table"
+    assert pdf_info[0]["para_blocks"][4]["blocks"][0]["lines"][0]["spans"][0]["content"] == ""
+    assert pdf_info[0]["para_blocks"][0]["blocks"][0]["lines"][0]["spans"][0]["details_source"] == "external_vlm"
+    assert pdf_info[0]["para_blocks"][0]["blocks"][0]["lines"][0]["spans"][0]["details_model"] == "qwen"
 
 
 def test_enrichment_collects_same_visual_caption_footnote_and_nearby_context(tmp_path, monkeypatch):
@@ -243,6 +252,18 @@ def test_prompt_contains_visual_context_sections():
     assert "The text after discusses recovery duration." in prompt
     assert "Write the answer in this language: en." in prompt
     assert "Do not include <details>, <summary>" in prompt
+    assert 'Start exactly with a "### Didactic interpretation" heading' in prompt
+    assert 'Do not create a "### Visual data" section' in prompt
+
+
+def test_visual_details_content_normalization_adds_didactic_section_and_strips_visual_data():
+    content = enrichment._normalize_visual_details_content(
+        "### Visual data\n- Axis: price\n\n### Interpretation\nA concise chart explanation."
+    )
+
+    assert content.startswith("### Didactic interpretation")
+    assert "### Visual data" not in content
+    assert "A concise chart explanation." in content
 
 
 def test_response_wrapper_stripping_preserves_unicode_text():
@@ -324,3 +345,39 @@ def test_parse_request_form_data_includes_details_parameters():
     assert data["details_vlm_timeout"] == "180"
     assert data["details_vlm_max_concurrency"] == "1"
     assert data["details_vlm_language"] == "en"
+
+
+def test_details_enrichment_preserves_mineru_image_chart_analysis(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_vlm_doc_analyze(*args, **kwargs):
+        captured.update(kwargs)
+        return {"pdf_info": []}, []
+
+    monkeypatch.setattr(common, "vlm_doc_analyze", fake_vlm_doc_analyze)
+    monkeypatch.setattr(common, "_process_output", lambda *args, **kwargs: None)
+
+    config = enrichment.build_details_vlm_config(
+        details_image_analysis=True,
+        details_vlm_url="http://localhost:11434/v1",
+        details_vlm_model="qwen",
+    )
+
+    common._process_vlm(
+        tmp_path,
+        ["doc"],
+        [b"%PDF"],
+        "vllm-engine",
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+        True,
+        MakeMode.MM_MD,
+        details_vlm_config=config,
+        image_analysis=True,
+    )
+
+    assert captured["image_analysis"] is True
